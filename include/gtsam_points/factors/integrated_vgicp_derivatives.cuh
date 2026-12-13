@@ -36,6 +36,10 @@ public:
 
   void set_enable_surface_validation(bool enable) { enable_surface_validation = enable; }
 
+  /// Before first use, select full scans without an allocated inlier index list.
+  void disable_inlier_cache();
+  bool caches_inliers() const { return cache_inliers; }
+
   int get_num_inliers() const { return num_inliers; }
 
   void touch_points();
@@ -119,6 +123,7 @@ private:
   bool enable_offloading;
 
   bool enable_surface_validation;
+  bool cache_inliers = true;
   double inlier_update_thresh_trans;
   double inlier_update_thresh_angle;
 
@@ -130,10 +135,10 @@ private:
   PointCloud::ConstPtr source;
 
   Eigen::Isometry3f inlier_evaluation_point;
-  const Eigen::Isometry3f* inlier_evaluation_point_gpu;
+  const Eigen::Isometry3f* inlier_evaluation_point_gpu = nullptr;
 
   int num_inliers;
-  int* num_inliers_gpu;
+  int* num_inliers_gpu = nullptr;
   int* source_inliers;
 };
 }  // namespace gtsam_points

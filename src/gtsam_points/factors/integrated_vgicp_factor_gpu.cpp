@@ -100,7 +100,12 @@ size_t IntegratedVGICPFactorGPU::memory_usage() const {
 }
 
 size_t IntegratedVGICPFactorGPU::memory_usage_gpu() const {
+  if (!derivatives->caches_inliers()) return 0;
   return sizeof(Eigen::Isometry3f) + sizeof(int) + sizeof(int) * derivatives->get_num_inliers();
+}
+
+void IntegratedVGICPFactorGPU::disable_inlier_cache() {
+  derivatives->disable_inlier_cache();
 }
 
 void IntegratedVGICPFactorGPU::set_enable_offloading(bool enable) {
@@ -129,17 +134,14 @@ gtsam::NonlinearFactor::shared_ptr IntegratedVGICPFactorGPU::clone() const {
       "A derived IntegratedVGICPFactorGPU with custom derivatives must override clone() and reinstall them");
   }
 
+  IntegratedVGICPFactorGPU::shared_ptr copy;
   if (is_binary) {
-    return gtsam::make_shared<IntegratedVGICPFactorGPU>(keys()[0], keys()[1], target, source, nullptr, nullptr);
+    copy = gtsam::make_shared<IntegratedVGICPFactorGPU>(keys()[0], keys()[1], target, source);
+  } else {
+    copy = gtsam::make_shared<IntegratedVGICPFactorGPU>(gtsam::Pose3(fixed_target_pose.cast<double>().matrix()), keys()[0], target, source);
   }
-
-  return gtsam::make_shared<IntegratedVGICPFactorGPU>(
-    gtsam::Pose3(fixed_target_pose.cast<double>().matrix()),
-    keys()[0],
-    target,
-    source,
-    nullptr,
-    nullptr);
+  if (!derivatives->caches_inliers()) copy->disable_inlier_cache();
+  return copy;
 }
 
 size_t IntegratedVGICPFactorGPU::linearization_input_size() const {

@@ -3,7 +3,7 @@
 
 #include <gtsam_points/factors/integrated_vgicp_derivatives.cuh>
 
-#include <iostream>
+#include <stdexcept>
 
 #include <gtsam_points/cuda/check_error.cuh>
 #include <gtsam_points/cuda/kernels/linearized_system.cuh>
@@ -41,19 +41,22 @@ IntegratedVGICPDerivatives::IntegratedVGICPDerivatives(
   if (this->temp_buffer == nullptr) {
     this->temp_buffer.reset(new TempBufferManager());
   }
-
-  check_error << cudaMallocAsync(&num_inliers_gpu, sizeof(int), stream);
-  // check_error << cudaHostRegister(&num_inliers, sizeof(int), cudaHostRegisterDefault);
 }
 
 IntegratedVGICPDerivatives::~IntegratedVGICPDerivatives() {
-  check_error << cudaFreeAsync(source_inliers, stream);
-  check_error << cudaFreeAsync(num_inliers_gpu, stream);
-  // check_error << cudaHostUnregister(&num_inliers);
+  if (source_inliers) check_error << cudaFreeAsync(source_inliers, stream);
+  if (num_inliers_gpu) check_error << cudaFreeAsync(num_inliers_gpu, stream);
 
   if (!external_stream) {
     cudaStreamDestroy(stream);
   }
+}
+
+void IntegratedVGICPDerivatives::disable_inlier_cache() {
+  if (num_inliers_gpu) {
+    throw std::logic_error("Disable the VGICP inlier cache before the first linearization");
+  }
+  cache_inliers = false;
 }
 
 void IntegratedVGICPDerivatives::sync_stream() {
@@ -88,7 +91,7 @@ LinearizedSystem6 IntegratedVGICPDerivatives::linearize(const Eigen::Isometry3f&
   sync_stream();
 
   LinearizedSystem6 linearized = output_ptr[0];
-
+  if (!cache_inliers) num_inliers = linearized.num_inliers;
   return linearized;
 }
 

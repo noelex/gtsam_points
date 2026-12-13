@@ -267,6 +267,47 @@ TEST_F(VGICPDerivativesTransformReduceTest, CustomResultsRetainContextAndDefault
   EXPECT_EQ(transformed_error.source_index_sum, transformed.source_index_sum);
 }
 
+TEST_F(VGICPDerivativesTransformReduceTest, FullScanRetainsMatchCountWithoutCachingIndices) {
+  IntegratedVGICPFactorGPU factor(gtsam::Pose3(), 0, target, source);
+  factor.disable_inlier_cache();
+  const auto copy = gtsam_points::dynamic_pointer_cast<IntegratedVGICPFactorGPU>(factor.clone());
+  ASSERT_TRUE(copy);
+  gtsam::Values values;
+  values.insert(0, gtsam::Pose3());
+  copy->linearize(values);
+  EXPECT_EQ(copy->num_inliers(), 4);
+  EXPECT_DOUBLE_EQ(copy->inlier_fraction(), 0.8);
+  EXPECT_EQ(copy->memory_usage_gpu(), 0u);
+  EXPECT_NEAR(copy->error(values), 0.0, 1e-6);
+}
+
+TEST_F(VGICPDerivativesTransformReduceTest, BatchFullScanRecoversAfterZeroMatches) {
+  auto cached = gtsam::make_shared<IntegratedVGICPFactorGPU>(0, 1, target, source);
+  auto scan = gtsam::make_shared<IntegratedVGICPFactorGPU>(0, 1, target, source);
+  scan->disable_inlier_cache();
+  NonlinearFactorSetGPU batch;
+  ASSERT_TRUE(batch.add(cached));
+  ASSERT_TRUE(batch.add(scan));
+
+  for (const auto& [offset, count] : std::vector<std::pair<double, int>>{{0.1, 4}, {1.1, 0}, {2.1, 3}, {0.1, 4}}) {
+    gtsam::Values values;
+    values.insert(0, gtsam::Pose3());
+    values.insert(1, gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(offset, 0, 0)));
+    batch.linearize(values);
+    EXPECT_EQ(scan->num_inliers(), count);
+    EXPECT_EQ(scan->num_inliers(), cached->num_inliers());
+    EXPECT_EQ(scan->memory_usage_gpu(), 0u);
+    EXPECT_GT(cached->memory_usage_gpu(), 0u);
+    EXPECT_TRUE(scan->linearize(values)->augmentedInformation().isApprox(cached->linearize(values)->augmentedInformation(), 1e-5));
+
+    // Correspondences must be looked up at the linearization pose even when
+    // the evaluation point moves into a different voxel.
+    values.update(1, gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(offset + 1.0, 0, 0)));
+    batch.error(values);
+    EXPECT_NEAR(scan->error(values), cached->error(values), 1e-5);
+  }
+}
+
 TEST_F(VGICPDerivativesTransformReduceTest, ReplacedDerivativesApplyToSynchronousFactorPaths) {
   constexpr float scale = 2.0f;
   IntegratedVGICPFactorGPU standard(gtsam::Pose3(), 0, target, source);

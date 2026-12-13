@@ -80,6 +80,10 @@ public:
   /// @return Approximate GPU memory usage in bytes
   size_t memory_usage_gpu() const;
 
+  /// Scan the complete source on every lookup instead of storing an index list.
+  /// Call before the first linearization. The reported inlier count is still measured.
+  void disable_inlier_cache();
+
   /// @brief Enable or disable GPU memory offloading.
   void set_enable_offloading(bool enable);
 

@@ -45,6 +45,8 @@ struct valid_inlier_kernel {
 
 void IntegratedVGICPDerivatives::reset_inliers(const Eigen::Isometry3f& x, const Eigen::Isometry3f* d_x, bool force_update) {
   touch_points();
+  if (!cache_inliers) return;
+  if (!num_inliers_gpu) check_error << cudaMallocAsync(&num_inliers_gpu, sizeof(int), stream);
 
   if (
     force_update || source_inliers == nullptr ||
@@ -62,6 +64,10 @@ void IntegratedVGICPDerivatives::reset_inliers(const Eigen::Isometry3f& x, const
 }
 
 void IntegratedVGICPDerivatives::update_inliers(int new_num_inliers) {
+  if (!cache_inliers) {
+    num_inliers = new_num_inliers;
+    return;
+  }
   if (inlier_evaluation_point_gpu == nullptr) {
     return;
   }

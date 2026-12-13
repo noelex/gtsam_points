@@ -4,6 +4,7 @@
 #pragma once
 
 #include <thrust/functional.h>
+#include <thrust/iterator/counting_iterator.h>
 #include <thrust/iterator/transform_iterator.h>
 
 #include <cub/device/device_reduce.cuh>
@@ -51,6 +52,33 @@ struct transform_vgicp_error {
   Result identity;
 };
 
+// Full scans generate 0..N-1 without any per-factor device storage. The number
+// of candidates is independent of the last linearization's valid match count.
+template <typename Result, typename Transform, typename Reduction>
+void reduce_correspondences(
+  const lookup_voxels_kernel& lookup,
+  const Transform& transform,
+  int* indices,
+  int count,
+  Result* output,
+  Reduction reduction,
+  const Result& identity,
+  TempBufferManager& buffer,
+  CUstream_st* stream) {
+  const auto reduce = [&](auto begin) {
+    auto correspondences = thrust::make_transform_iterator(begin, lookup);
+    auto first = thrust::make_transform_iterator(correspondences, transform);
+    size_t bytes = 0;
+    cub::DeviceReduce::Reduce(nullptr, bytes, first, output, count, reduction, identity, stream);
+    cub::DeviceReduce::Reduce(buffer.get_buffer(bytes), bytes, first, output, count, reduction, identity, stream);
+  };
+  if (indices) {
+    reduce(indices);
+  } else {
+    reduce(thrust::make_counting_iterator<int>(0));
+  }
+}
+
 }  // namespace detail
 
 template <typename Result, typename Transform, typename Reduction>
@@ -62,19 +90,12 @@ void IntegratedVGICPDerivatives::issue_linearize_transform_reduce(
   const Result& identity) {
   //
   lookup_voxels_kernel correspondence_lookup(enable_surface_validation, *target, source->points_gpu, source->normals_gpu, d_x);
-  auto correspondences = thrust::make_transform_iterator(source_inliers, correspondence_lookup);
 
   vgicp_derivatives_kernel derivatives(d_x, *target, source->points_gpu, source->covs_gpu);
   detail::transform_vgicp_linearization<Result, Transform> transformed_derivatives(derivatives, transform, identity);
-  auto first = thrust::make_transform_iterator(correspondences, transformed_derivatives);
-
-  void* temp_storage = nullptr;
-  size_t temp_storage_bytes = 0;
-
-  cub::DeviceReduce::Reduce(temp_storage, temp_storage_bytes, first, d_output, num_inliers, reduction, identity, stream);
-
-  temp_storage = temp_buffer->get_buffer(temp_storage_bytes);
-  cub::DeviceReduce::Reduce(temp_storage, temp_storage_bytes, first, d_output, num_inliers, reduction, identity, stream);
+  const int count = cache_inliers ? num_inliers : static_cast<int>(source->size());
+  detail::reduce_correspondences(
+    correspondence_lookup, transformed_derivatives, source_inliers, count, d_output, reduction, identity, *temp_buffer, stream);
 }
 
 template <typename Result, typename Transform>
@@ -102,19 +123,12 @@ void IntegratedVGICPDerivatives::issue_compute_error_transform_reduce(
     source->points_gpu,
     source->normals_gpu,
     d_xl);
-  auto correspondences = thrust::make_transform_iterator(source_inliers, correspondence_lookup);
 
   vgicp_error_kernel error(d_xl, d_xe, *target, source->points_gpu, source->covs_gpu);
   detail::transform_vgicp_error<Result, Transform> transformed_error(error, transform, identity);
-  auto first = thrust::make_transform_iterator(correspondences, transformed_error);
-
-  void* temp_storage = nullptr;
-  size_t temp_storage_bytes = 0;
-
-  cub::DeviceReduce::Reduce(temp_storage, temp_storage_bytes, first, d_output, num_inliers, reduction, identity, stream);
-
-  temp_storage = temp_buffer->get_buffer(temp_storage_bytes);
-  cub::DeviceReduce::Reduce(temp_storage, temp_storage_bytes, first, d_output, num_inliers, reduction, identity, stream);
+  const int count = cache_inliers ? num_inliers : static_cast<int>(source->size());
+  detail::reduce_correspondences(
+    correspondence_lookup, transformed_error, source_inliers, count, d_output, reduction, identity, *temp_buffer, stream);
 }
 
 template <typename Result, typename Transform>
