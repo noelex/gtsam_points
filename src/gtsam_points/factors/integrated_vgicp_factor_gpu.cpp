@@ -108,6 +108,16 @@ void IntegratedVGICPFactorGPU::disable_inlier_cache() {
   derivatives->disable_inlier_cache();
 }
 
+void IntegratedVGICPFactorGPU::enable_relative_linearization() {
+  if (!is_binary || typeid(*this) != typeid(IntegratedVGICPFactorGPU) || typeid(*derivatives) != typeid(IntegratedVGICPDerivatives)) {
+    throw std::logic_error("Relative linearization requires a standard binary VGICP factor");
+  }
+  if (linearized || linearization_result) {
+    throw std::logic_error("Enable relative linearization before the first linearization");
+  }
+  relative_linearization = true;
+}
+
 void IntegratedVGICPFactorGPU::set_enable_offloading(bool enable) {
   derivatives->set_enable_offloading(enable);
 }
@@ -141,6 +151,7 @@ gtsam::NonlinearFactor::shared_ptr IntegratedVGICPFactorGPU::clone() const {
     copy = gtsam::make_shared<IntegratedVGICPFactorGPU>(gtsam::Pose3(fixed_target_pose.cast<double>().matrix()), keys()[0], target, source);
   }
   if (!derivatives->caches_inliers()) copy->disable_inlier_cache();
+  if (relative_linearization) copy->enable_relative_linearization();
   return copy;
 }
 
@@ -149,7 +160,7 @@ size_t IntegratedVGICPFactorGPU::linearization_input_size() const {
 }
 
 size_t IntegratedVGICPFactorGPU::linearization_output_size() const {
-  return sizeof(LinearizedSystem6);
+  return relative_linearization ? sizeof(RelativeLinearizedSystem6) : sizeof(LinearizedSystem6);
 }
 
 size_t IntegratedVGICPFactorGPU::evaluation_input_size() const {
@@ -195,6 +206,16 @@ double IntegratedVGICPFactorGPU::error(const gtsam::Values& values) const {
 
 gtsam::GaussianFactor::shared_ptr IntegratedVGICPFactorGPU::linearize(const gtsam::Values& values) const {
   linearized = true;
+  if (relative_linearization && linearization_result) {
+    // Right perturbations in [rotation, translation] order give J_source = -J_target Ad(T_target_source).
+    // Expand once per pair in double precision, using the same symmetric H as the HessianFactor.
+    const auto result = std::move(linearization_result);
+    const gtsam::Matrix6 A = gtsam::Pose3(linearization_point.cast<double>().matrix()).AdjointMap();
+    const gtsam::Matrix6 H = result->H_target.cast<double>().selfadjointView<Eigen::Upper>();
+    const gtsam::Vector6 b = result->b_target.cast<double>();
+    const gtsam::Matrix6 HA = H * A;
+    return gtsam::make_shared<gtsam::HessianFactor>(keys_[0], keys_[1], H, -HA, -b, A.transpose() * HA, A.transpose() * b, result->error);
+  }
   linearization_point = calc_delta(values);
 
   LinearizedSystem6 l;
@@ -239,20 +260,31 @@ void IntegratedVGICPFactorGPU::set_evaluation_point(const gtsam::Values& values,
 }
 
 void IntegratedVGICPFactorGPU::issue_linearize(const void* lin_input_cpu, const void* lin_input_gpu, void* lin_output_gpu) {
-  auto linearization_point = reinterpret_cast<const Eigen::Isometry3f*>(lin_input_cpu);
+  const auto& point = *static_cast<const Eigen::Isometry3f*>(lin_input_cpu);
   auto linearization_point_gpu = reinterpret_cast<const Eigen::Isometry3f*>(lin_input_gpu);
-  auto linearized_gpu = reinterpret_cast<LinearizedSystem6*>(lin_output_gpu);
 
-  derivatives->reset_inliers(*linearization_point, linearization_point_gpu);
-  derivatives->issue_linearize(linearization_point_gpu, linearized_gpu);
+  derivatives->reset_inliers(point, linearization_point_gpu);
+  if (relative_linearization) {
+    linearization_point = point;
+    derivatives->issue_linearize_relative(linearization_point_gpu, static_cast<RelativeLinearizedSystem6*>(lin_output_gpu));
+  } else {
+    derivatives->issue_linearize(linearization_point_gpu, static_cast<LinearizedSystem6*>(lin_output_gpu));
+  }
 }
 
 void IntegratedVGICPFactorGPU::store_linearized(const void* lin_output_cpu) {
-  auto linearized = reinterpret_cast<const LinearizedSystem6*>(lin_output_cpu);
-  linearization_result.reset(new LinearizedSystem6(*linearized));
-  evaluation_result = linearized->error;
-
-  derivatives->update_inliers(linearized->num_inliers);
+  if (relative_linearization) {
+    const auto& reduced = *static_cast<const RelativeLinearizedSystem6*>(lin_output_cpu);
+    linearization_result = std::make_unique<LinearizedSystem6>();
+    linearization_result->num_inliers = reduced.num_inliers;
+    linearization_result->error = reduced.error;
+    linearization_result->H_target = reduced.H;
+    linearization_result->b_target = reduced.b;
+  } else {
+    linearization_result = std::make_unique<LinearizedSystem6>(*static_cast<const LinearizedSystem6*>(lin_output_cpu));
+  }
+  evaluation_result = linearization_result->error;
+  derivatives->update_inliers(linearization_result->num_inliers);
 }
 
 void IntegratedVGICPFactorGPU::issue_compute_error(

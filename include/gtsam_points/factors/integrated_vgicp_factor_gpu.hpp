@@ -84,6 +84,10 @@ public:
   /// Call before the first linearization. The reported inlier count is still measured.
   void disable_inlier_cache();
 
+  /// Opt in to compact batched reduction.
+  /// Only supported for standard binary factors. Call before the first linearization.
+  void enable_relative_linearization();
+
   /// @brief Enable or disable GPU memory offloading.
   void set_enable_offloading(bool enable);
 
@@ -154,6 +158,7 @@ private:
 
 private:
   bool is_binary;
+  bool relative_linearization = false;
   Eigen::Isometry3f fixed_target_pose;
 
   GaussianVoxelMapGPU::ConstPtr target;

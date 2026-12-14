@@ -14,6 +14,7 @@ struct CUstream_st;
 namespace gtsam_points {
 
 class LinearizedSystem6;
+struct RelativeLinearizedSystem6;
 class TempBufferManager;
 
 class IntegratedVGICPDerivatives {
@@ -54,6 +55,7 @@ public:
   // async interface
   void sync_stream();
   virtual void issue_linearize(const Eigen::Isometry3f* d_x, LinearizedSystem6* d_output);
+  void issue_linearize_relative(const Eigen::Isometry3f* d_x, RelativeLinearizedSystem6* d_output);
   virtual void issue_compute_error(const Eigen::Isometry3f* d_xl, const Eigen::Isometry3f* d_xe, float* d_output);
 
 protected:

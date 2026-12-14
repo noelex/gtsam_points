@@ -308,6 +308,40 @@ TEST_F(VGICPDerivativesTransformReduceTest, BatchFullScanRecoversAfterZeroMatche
   }
 }
 
+TEST_F(VGICPDerivativesTransformReduceTest, RelativeReductionPreservesBothPoseBlocksAndInliers) {
+  auto reference = gtsam::make_shared<IntegratedVGICPFactorGPU>(0, 1, target, source);
+  auto compact = gtsam::make_shared<IntegratedVGICPFactorGPU>(0, 1, target, source);
+  compact->enable_relative_linearization();
+  const auto copy = gtsam_points::dynamic_pointer_cast<IntegratedVGICPFactorGPU>(compact->clone());
+  ASSERT_TRUE(copy);
+  EXPECT_LT(copy->linearization_output_size(), reference->linearization_output_size());
+  NonlinearFactorSetGPU batch;
+  ASSERT_TRUE(batch.add(copy));
+  ASSERT_TRUE(batch.add(reference));
+
+  const gtsam::Pose3 origin(gtsam::Rot3::RzRyRx(0.3, -0.2, 0.4), gtsam::Point3(-1.0, 0.5, 1.0));
+  for (double dx : {0.1, 30.0, 2.1}) {
+    const gtsam::Pose3 relative(gtsam::Rot3::RzRyRx(0.08, -0.03, 0.04), gtsam::Point3(dx, 0.1, 0.2));
+    gtsam::Values values;
+    values.insert(0, origin);
+    values.insert(1, origin * relative);
+    batch.linearize(values);
+    ASSERT_EQ(copy->num_inliers(), reference->num_inliers());
+    ASSERT_EQ(copy->num_inliers(), dx > 10.0 ? 0 : (dx > 2.0 ? 3 : 4));
+    const auto expected = reference->linearize(values)->augmentedInformation();
+    const auto actual = copy->linearize(values)->augmentedInformation();
+    EXPECT_TRUE(actual.topLeftCorner(12, 12).isApprox(expected.topLeftCorner(12, 12), 1e-5));
+    EXPECT_TRUE(actual.col(12).isApprox(expected.col(12), 1e-5));
+  }
+}
+
+TEST_F(VGICPDerivativesTransformReduceTest, RejectsRelativeReductionForUnsupportedFactors) {
+  IntegratedVGICPFactorGPU fixed(gtsam::Pose3(), 0, target, source);
+  EXPECT_THROW(fixed.enable_relative_linearization(), std::logic_error);
+  ScalingVGICPFactor custom(gtsam::Pose3(), 0, target, source, 2.0f);
+  EXPECT_THROW(custom.enable_relative_linearization(), std::logic_error);
+}
+
 TEST_F(VGICPDerivativesTransformReduceTest, ReplacedDerivativesApplyToSynchronousFactorPaths) {
   constexpr float scale = 2.0f;
   IntegratedVGICPFactorGPU standard(gtsam::Pose3(), 0, target, source);

@@ -7,6 +7,19 @@
 
 namespace gtsam_points {
 
+// Target-frame normal equations for one relative pose. The other blocks
+// follow from the same adjoint for every correspondence in the factor.
+struct RelativeLinearizedSystem6 {
+  int num_inliers;
+  float error;
+  Eigen::Matrix<float, 6, 6> H;
+  Eigen::Matrix<float, 6, 1> b;
+
+  __host__ __device__ RelativeLinearizedSystem6 operator+(const RelativeLinearizedSystem6& rhs) const {
+    return {num_inliers + rhs.num_inliers, error + rhs.error, H + rhs.H, b + rhs.b};
+  }
+};
+
 struct LinearizedSystem6 {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
