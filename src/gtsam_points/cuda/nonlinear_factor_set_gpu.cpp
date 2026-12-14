@@ -3,8 +3,10 @@
 
 #include <gtsam_points/cuda/nonlinear_factor_set_gpu.hpp>
 
+#include <algorithm>
 #include <cuda_runtime.h>
 #include <gtsam_points/cuda/check_error.cuh>
+#include <gtsam_points/factors/integrated_vgicp_factor_gpu.hpp>
 #include <gtsam_points/util/gtsam_migration.hpp>
 
 namespace gtsam_points {
@@ -27,7 +29,7 @@ void NonlinearFactorSetGPU::DeviceBuffer::resize(size_t size, CUstream_st* strea
   }
 }
 
-NonlinearFactorSetGPU::NonlinearFactorSetGPU() {
+NonlinearFactorSetGPU::NonlinearFactorSetGPU() : num_linearizations(0), num_evaluations(0) {
   check_error << cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
 
   linearization_input_buffer_gpu.reset(new DeviceBuffer);
@@ -140,6 +142,15 @@ void NonlinearFactorSetGPU::linearize(const gtsam::Values& linearization_point) 
 
 void NonlinearFactorSetGPU::error(const gtsam::Values& values) {
   if (factors.empty()) {
+    return;
+  }
+  // LM evaluates the current state immediately after linearizing. Keep the
+  // normal batch path for a trial step, a consumed cost or a mixed batch.
+  const auto can_reuse = [&](const auto& factor) {
+    const auto* vgicp = dynamic_cast<const IntegratedVGICPFactorGPU*>(factor.get());
+    return vgicp && vgicp->has_cached_error(values);
+  };
+  if (std::all_of(factors.begin(), factors.end(), can_reuse)) {
     return;
   }
   num_evaluations += size();

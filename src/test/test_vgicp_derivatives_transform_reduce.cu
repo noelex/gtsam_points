@@ -332,7 +332,41 @@ TEST_F(VGICPDerivativesTransformReduceTest, RelativeReductionPreservesBothPoseBl
     const auto actual = copy->linearize(values)->augmentedInformation();
     EXPECT_TRUE(actual.topLeftCorner(12, 12).isApprox(expected.topLeftCorner(12, 12), 1e-5));
     EXPECT_TRUE(actual.col(12).isApprox(expected.col(12), 1e-5));
+
+    // One factor opted out, so the entire batch must evaluate normally.
+    batch.clear_counts();
+    batch.error(values);
+    EXPECT_EQ(batch.evaluation_count(), 2);
+    EXPECT_NEAR(copy->error(values), reference->error(values), 1e-5);
   }
+}
+
+TEST_F(VGICPDerivativesTransformReduceTest, ReusesOnlyUnconsumedCostAtExactLinearizationPose) {
+  auto factor = gtsam::make_shared<IntegratedVGICPFactorGPU>(0, 1, target, source);
+  factor->enable_relative_linearization();
+  NonlinearFactorSetGPU batch;
+  ASSERT_TRUE(batch.add(factor));
+  gtsam::Values values;
+  values.insert(0, gtsam::Pose3());
+  values.insert(1, gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0.1, 0, 0)));
+  batch.linearize(values);
+  factor->linearize(values);
+  batch.error(values);
+  EXPECT_EQ(batch.evaluation_count(), 0);
+  const double cached = factor->error(values);
+  EXPECT_GT(cached, 0.0);
+  batch.error(values);
+  EXPECT_EQ(batch.evaluation_count(), 1);
+  EXPECT_NEAR(factor->error(values), cached, 1e-5);
+
+  batch.linearize(values);
+  factor->linearize(values);
+  gtsam::Values trial(values);
+  trial.update(1, gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0.2, 0, 0)));
+  batch.error(trial);
+  EXPECT_EQ(batch.evaluation_count(), 2);
+  EXPECT_FALSE(factor->has_cached_error(values));
+  EXPECT_NEAR(factor->error(trial), 4 * cached, 1e-5);
 }
 
 TEST_F(VGICPDerivativesTransformReduceTest, RejectsRelativeReductionForUnsupportedFactors) {

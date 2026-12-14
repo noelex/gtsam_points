@@ -118,6 +118,10 @@ void IntegratedVGICPFactorGPU::enable_relative_linearization() {
   relative_linearization = true;
 }
 
+bool IntegratedVGICPFactorGPU::has_cached_error(const gtsam::Values& values) const {
+  return relative_linearization && error_from_linearization && evaluation_result && linearization_point.matrix() == calc_delta(values).matrix();
+}
+
 void IntegratedVGICPFactorGPU::set_enable_offloading(bool enable) {
   derivatives->set_enable_offloading(enable);
 }
@@ -225,6 +229,7 @@ gtsam::GaussianFactor::shared_ptr IntegratedVGICPFactorGPU::linearize(const gtsa
     linearization_result.reset();
   } else {
     std::cerr << "warning: performing linearization in sync mode seriously affects the processing speed!!" << std::endl;
+    if (relative_linearization) evaluation_result.reset();
     l = derivatives->linearize(linearization_point);
   }
 
@@ -284,6 +289,7 @@ void IntegratedVGICPFactorGPU::store_linearized(const void* lin_output_cpu) {
     linearization_result = std::make_unique<LinearizedSystem6>(*static_cast<const LinearizedSystem6*>(lin_output_cpu));
   }
   evaluation_result = linearization_result->error;
+  error_from_linearization = true;
   derivatives->update_inliers(linearization_result->num_inliers);
 }
 
@@ -308,6 +314,7 @@ void IntegratedVGICPFactorGPU::issue_compute_error(
 void IntegratedVGICPFactorGPU::store_computed_error(const void* eval_output_cpu) {
   auto evaluated = reinterpret_cast<const float*>(eval_output_cpu);
   evaluation_result = *evaluated;
+  error_from_linearization = false;
 }
 
 void IntegratedVGICPFactorGPU::sync() {
